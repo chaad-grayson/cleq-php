@@ -26,7 +26,7 @@ final class ClientTest extends TestCase
         return new Client($o + [
             'url' => 'http://gw.test/', 'key' => self::KEY, 'dataset' => 'app', 'env' => [],
             'clock' => fn () => $this->now,
-            'sleep' => function (int $us) { $this->sleeps[] = $us; },
+            'sleep' => function (int $us) { $this->sleeps[] = $us; $this->now += $us / 1e6; },
             'on_error' => function (CleqException $e) { $this->errors[] = $e; },
         ], $t);
     }
@@ -243,7 +243,7 @@ final class ClientTest extends TestCase
     public function testRetryAfterIsMinimumWaitCappedAtMax(): void
     {
         $t = new FakeTransport(new Response(429, '', '1'), new Response(429, '', '3600'), new Response(200, '', null));
-        $c = $this->client($t, ['retry_base_ms' => 1, 'retry_max_ms' => 2000]);
+        $c = $this->client($t, ['retry_base_ms' => 1, 'retry_max_ms' => 2000, 'flush_budget' => 100.0]);
         $c->log('info', 'x');
         $c->flush();
         $this->assertSame([1_000_000, 2_000_000], $this->sleeps);
@@ -252,7 +252,7 @@ final class ClientTest extends TestCase
     public function testRetryAfterHttpDate(): void
     {
         $t = new FakeTransport(new Response(429, '', gmdate('D, d M Y H:i:s', time() + 30) . ' GMT'), new Response(200, '', null));
-        $c = $this->client($t, ['retry_base_ms' => 1, 'retry_max_ms' => 60000]);
+        $c = $this->client($t, ['retry_base_ms' => 1, 'retry_max_ms' => 60000, 'flush_budget' => 100.0]);
         $c->log('info', 'x');
         $c->flush();
         $this->assertGreaterThanOrEqual(28_000_000, $this->sleeps[0]);
@@ -362,5 +362,74 @@ final class ClientTest extends TestCase
         $c2->log('info', 'b');
         unset($c2);
         $this->assertCount(1, $t2->calls);
+    }
+
+    public function testFlushStopsAtBudgetAndCountsDropped(): void
+    {
+        $t = FakeTransport::always(new Response(503, '', null));
+        $t->onSend = function () { $this->now += 1.0; };
+        $c = $this->client($t, ['max_batch_bytes' => 3000, 'retry_base_ms' => 0, 'retry_max_ms' => 0, 'flush_budget' => 3.0]);
+        for ($i = 0; $i < 6; $i++) {
+            $c->log('info', str_repeat('x', 900));
+        }
+        $start = $this->now;
+        $c->flush();
+        $this->assertLessThanOrEqual(3.0, $this->now - $start);
+        $this->assertSame(6, $c->dropped());
+        $this->assertCount(1, $this->errors);
+        $this->assertSame('flush timed out, 6 entries dropped', $this->errors[0]->getMessage());
+        $this->assertSame(6, $this->errors[0]->dropped);
+    }
+
+    public function testCooldownSkipsTriggeredFlushes(): void
+    {
+        $t = FakeTransport::always(new Response(500, '', null));
+        $c = $this->client($t, ['max_attempts' => 1]);
+        $c->log('info', 'x');
+        $c->flush();
+        $this->assertCount(1, $t->calls);
+        for ($i = 0; $i < 1000; $i++) {
+            $c->log('info', "m$i");
+        }
+        $this->now += 1.1;
+        $c->log('info', 'late');
+        $this->assertCount(1, $t->calls);
+        $this->now += 10.0;
+        $c->log('info', 'after');
+        $this->assertCount(2, $t->calls);
+    }
+
+    public function testExplicitFlushDuringCooldownMakesOneBudgetedAttempt(): void
+    {
+        $t = FakeTransport::always(new Response(500, '', null));
+        $c = $this->client($t, ['max_attempts' => 1, 'timeout' => 5.0, 'flush_budget' => 3.0]);
+        $c->log('info', 'a');
+        $c->flush();
+        $c->log('info', 'b');
+        $c->flush();
+        $this->assertCount(2, $t->calls);
+        $this->assertSame(3.0, $t->calls[1]['timeout']);
+    }
+
+    public function testTransportMessageIsRedactedAndTruncated(): void
+    {
+        $t = FakeTransport::always(new TransportException(str_repeat('a', 190) . self::KEY . str_repeat('b', 300)));
+        $c = $this->client($t, ['max_attempts' => 1]);
+        $c->log('info', 'x');
+        $c->flush();
+        $m = $this->errors[0]->getMessage();
+        $this->assertStringNotContainsString(self::KEY, $m);
+        $this->assertStringNotContainsString('SECRET', $m);
+        $this->assertStringContainsString('[redacted]', $m);
+        $this->assertLessThanOrEqual(strlen('request failed: ') + 200, strlen($m));
+    }
+
+    public function testInvalidUtf8DatasetStillProducesValidJson(): void
+    {
+        $t = new FakeTransport();
+        $c = $this->client($t, ['dataset' => "ap\xffp", 'project' => "pr\xfe"]);
+        $c->log('info', 'x');
+        $c->flush();
+        $this->assertSame(1, count($t->body()['entries']));
     }
 }

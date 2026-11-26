@@ -29,10 +29,15 @@ final class FakeTransport implements Transport
     }
 
     private Response|\Throwable|null $repeat = null;
+    /** Called on every send, e.g. to advance a fake clock. */
+    public $onSend = null;
 
     public function send(string $url, array $headers, string $body, float $timeoutSeconds): Response
     {
         $this->calls[] = ['url' => $url, 'headers' => $headers, 'body' => $body, 'timeout' => $timeoutSeconds];
+        if ($this->onSend !== null) {
+            ($this->onSend)();
+        }
         $next = $this->script !== [] ? array_shift($this->script) : ($this->repeat ?? new Response(200, '', null));
         if ($next instanceof \Throwable) {
             throw $next;

@@ -8,6 +8,8 @@ namespace Cleq;
 final class Client
 {
     private const ENVELOPE_SLACK = 1024; // room for project/dataset and the array brackets
+    // Substitute bad UTF-8 and keep what can be encoded: one odd value must not lose the line.
+    private const JSON_FLAGS = JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR | JSON_UNESCAPED_SLASHES;
 
     private readonly Transport $transport;
     /** @var callable(CleqException): void */
@@ -24,6 +26,9 @@ final class Client
     private int $retryBaseMs;
     private int $retryMaxMs;
     private float $flushInterval;
+    private float $flushBudget;
+    private float $failureCooldown;
+    private float $cooldownUntil = 0.0;
     private bool $enabled;
     private string $endpoint = '';
     private string $key = '';
@@ -64,6 +69,8 @@ final class Client
         $this->retryBaseMs = (int) ($options['retry_base_ms'] ?? 100);
         $this->retryMaxMs = (int) ($options['retry_max_ms'] ?? 1000);
         $this->flushInterval = (float) ($options['flush_interval'] ?? 1.0);
+        $this->flushBudget = (float) ($options['flush_budget'] ?? 3.0);
+        $this->failureCooldown = (float) ($options['failure_cooldown'] ?? 10.0);
 
         $env = $options['env'] ?? getenv();
         $pick = static fn (string $opt, string $var): string => (string) ($options[$opt] ?? $env[$var] ?? '');
@@ -79,8 +86,8 @@ final class Client
         }
         $this->endpoint = rtrim($url, '/') . '/v1/logs';
         $this->key = $key;
-        $this->head = '{' . ($project !== '' ? '"project":' . json_encode($project) . ',' : '')
-            . '"dataset":' . json_encode($dataset) . ',"entries":[';
+        $this->head = '{' . ($project !== '' ? '"project":' . json_encode($project, self::JSON_FLAGS) . ',' : '')
+            . '"dataset":' . json_encode($dataset, self::JSON_FLAGS) . ',"entries":[';
 
         // A WeakReference lets the destructor still run when the app drops the client early.
         $ref = \WeakReference::create($this);
@@ -126,21 +133,28 @@ final class Client
                 array_splice($this->buffer, 0, $over);
                 $this->dropped += $over;
             }
-            if (count($this->buffer) >= $this->maxBatchEntries || $now - $this->buffer[0]['at'] >= $this->flushInterval) {
+            // After a failed flush the gateway is presumed down: keep buffering, retry only on explicit flush/shutdown.
+            if ($now >= $this->cooldownUntil
+                && (count($this->buffer) >= $this->maxBatchEntries || $now - $this->buffer[0]['at'] >= $this->flushInterval)) {
                 $this->flush();
             }
         } catch (\Throwable $e) {
-            $this->report(new CleqException('log failed: ' . $e->getMessage()));
+            $this->report(new CleqException('log failed: ' . $this->clean($e->getMessage())));
         }
     }
 
-    /** Sends everything buffered, one batch at a time. Never throws. */
+    /**
+     * Sends what is buffered, one batch at a time, within `flush_budget` seconds in total. Stops after the
+     * first batch that exhausts its attempts (the rest stays buffered); when the budget runs out, every
+     * undelivered entry is dropped. Either failure starts the cooldown. Never throws.
+     */
     public function flush(): void
     {
         if (!$this->enabled || $this->flushing) {
             return;
         }
         $this->flushing = true;
+        $deadline = ($this->clock)() + $this->flushBudget;
         try {
             while ($this->buffer !== []) {
                 $n = 0;
@@ -151,10 +165,20 @@ final class Client
                     $n++;
                 }
                 $batch = array_splice($this->buffer, 0, max($n, 1));
-                $this->send($batch);
+                $result = $this->send($batch, $deadline);
+                if ($result === 'timeout') {
+                    $lost = count($batch) + count($this->buffer);
+                    $this->buffer = [];
+                    $this->dropped += $lost;
+                    $this->report(new CleqException("flush timed out, {$lost} entries dropped", null, $lost));
+                }
+                if ($result !== 'ok') {
+                    $this->cooldownUntil = ($this->clock)() + $this->failureCooldown;
+                    break;
+                }
             }
         } catch (\Throwable $e) {
-            $this->report(new CleqException('flush failed: ' . $e->getMessage()));
+            $this->report(new CleqException('flush failed: ' . $this->clean($e->getMessage())));
         } finally {
             $this->flushing = false;
         }
@@ -175,8 +199,7 @@ final class Client
         if ($context !== []) {
             $out['context'] = $context;
         }
-        // Substitute bad UTF-8 and keep what can be encoded: one odd value must not lose the line.
-        $flags = JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR | JSON_UNESCAPED_SLASHES;
+        $flags = self::JSON_FLAGS;
         $json = json_encode($out, $flags);
         if ($json === false) {
             $out['context'] = ['_cleq_error' => 'context not serializable'];
@@ -185,8 +208,13 @@ final class Client
         return $json === false ? throw new \RuntimeException('entry not serializable') : $json;
     }
 
-    /** @param list<array{json: string, bytes: int, at: float}> $batch */
-    private function send(array $batch): void
+    /**
+     * Posts one batch with retries until `$deadline`. Returns 'ok', 'failed' (attempts exhausted, already
+     * reported and counted as dropped) or 'timeout' (budget ran out; the caller counts and reports).
+     *
+     * @param list<array{json: string, bytes: int, at: float}> $batch
+     */
+    private function send(array $batch, float $deadline): string
     {
         $body = $this->head . implode(',', array_column($batch, 'json')) . ']}';
         $headers = ['Authorization: Bearer ' . $this->key, 'Content-Type: application/json'];
@@ -194,15 +222,19 @@ final class Client
         $status = null;
         for ($attempt = 0; $attempt < $this->maxAttempts; $attempt++) {
             $retryAfter = null;
+            $remaining = $deadline - ($this->clock)();
+            if ($remaining <= 0) {
+                return 'timeout';
+            }
             try {
-                $res = $this->transport->send($this->endpoint, $headers, $body, $this->timeout);
+                $res = $this->transport->send($this->endpoint, $headers, $body, min($this->timeout, $remaining));
                 if ($res->status >= 200 && $res->status < 300) {
-                    return;
+                    return 'ok';
                 }
                 $detail = '';
                 $decoded = json_decode($res->body, true);
                 if (is_array($decoded) && isset($decoded['error']) && is_string($decoded['error'])) {
-                    $detail = preg_match('/^.{0,200}/su', $decoded['error'], $m) === 1 ? $m[0] : substr($decoded['error'], 0, 200);
+                    $detail = $this->clean($decoded['error']);
                 }
                 $status = $res->status;
                 $message = "gateway answered {$res->status}" . ($detail !== '' ? ": {$detail}" : '');
@@ -212,15 +244,27 @@ final class Client
                 $retryAfter = $res->retryAfter;
             } catch (\Throwable $e) {
                 $status = null;
-                $message = 'request failed: ' . $e->getMessage();
+                $message = 'request failed: ' . $this->clean($e->getMessage());
             }
             if ($attempt + 1 < $this->maxAttempts) {
-                ($this->sleep)($this->backoffMs($attempt, $retryAfter) * 1000);
+                $wait = $this->backoffMs($attempt, $retryAfter);
+                if (($this->clock)() + $wait / 1000 >= $deadline) {
+                    return 'timeout'; // never sleep past the deadline
+                }
+                ($this->sleep)($wait * 1000);
             }
         }
         $n = count($batch);
         $this->dropped += $n;
         $this->report(new CleqException($message, $status, $n));
+        return 'failed';
+    }
+
+    /** Free text for an error message: the key replaced by [redacted], cut to 200 characters. */
+    private function clean(string $text): string
+    {
+        $text = str_replace($this->key, '[redacted]', $text);
+        return preg_match('/^.{0,200}/su', $text, $m) === 1 ? $m[0] : substr($text, 0, 200);
     }
 
     /** Wait before retry `$attempt` (0-based): full jitter, never less than Retry-After, never more than the cap. */
