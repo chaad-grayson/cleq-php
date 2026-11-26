@@ -1,6 +1,6 @@
 # cleq/cleq-php
 
-PHP client for the CLEQ ingest gateway (`clm-ingest`), with a Monolog handler and a Laravel log channel. PHP 8.1 or newer, `ext-curl`, `ext-json`, Monolog 3. It buffers entries, sends them in batches, and never throws into your app.
+PHP client for the CLEQ ingest gateway (`cleq-ingest`), with a Monolog handler and a Laravel log channel. PHP 8.1 or newer, `ext-curl`, `ext-json`, Monolog 3. It buffers entries, sends them in batches, and never throws into your app.
 
 ## Install
 
