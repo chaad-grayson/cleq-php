@@ -1,0 +1,33 @@
+{
+    "name": "cleq/cleq-php",
+    "description": "PHP client for the CLEQ ingest gateway, with a Monolog handler and Laravel integration.",
+    "version": "0.1.0",
+    "type": "library",
+    "license": "proprietary",
+    "require": {
+        "php": ">=8.1",
+        "ext-curl": "*",
+        "ext-json": "*",
+        "monolog/monolog": "^3.0"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^10.5"
+    },
+    "suggest": {
+        "laravel/framework": "Enables the cleq log channel through the service provider (Laravel 10+)."
+    },
+    "autoload": {
+        "psr-4": { "Cleq\\": "src/" }
+    },
+    "autoload-dev": {
+        "psr-4": { "Cleq\\Tests\\": "tests/" }
+    },
+    "config": {
+        "platform": { "php": "8.1.0" }
+    },
+    "extra": {
+        "laravel": {
+            "providers": ["Cleq\\Laravel\\CleqServiceProvider"]
+        }
+    }
+}
