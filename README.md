@@ -15,7 +15,9 @@ Internal today, with a Composer `path` repository (in your app's `composer.json`
 }
 ```
 
-Or from the zip: `make sdk-pack` in the CLEQ repo writes `dist/cleq-php-0.1.0.zip`. Put it in a directory and use an `artifact` repository:
+A `path` repository copies the directory as it is, including a local `vendor/` if one is present. The zip is the clean route: `make sdk-pack` strips `vendor/`, `tests/` and the lock file.
+
+From the zip: `make sdk-pack` in the CLEQ repo writes `dist/cleq-php-0.1.0.zip`. Put it in a directory and use an `artifact` repository:
 
 ```json
 {
