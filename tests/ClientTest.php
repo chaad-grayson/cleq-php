@@ -48,6 +48,20 @@ final class ClientTest extends TestCase
         ], $t->body());
     }
 
+    public function testEmptyMessageIsSkippedAndCounted(): void
+    {
+        $t = new FakeTransport();
+        $c = $this->client($t);
+        $c->log('INFO', 'a');
+        $c->log('INFO', '');
+        $c->log('INFO', 'b');
+        $c->flush();
+        $this->assertCount(1, $t->calls);
+        $this->assertSame(['a', 'b'], array_column($t->body()['entries'], 'message'));
+        $this->assertSame(1, $c->dropped());
+        $this->assertCount(1, $this->errors);
+    }
+
     public function testDefaultTimeIsRfc3339WithMicroseconds(): void
     {
         $t = new FakeTransport();

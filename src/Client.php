@@ -119,6 +119,12 @@ final class Client
             if (!$this->enabled || $this->closed) {
                 return;
             }
+            if ($message === '') {
+                // The gateway rejects a whole batch over one empty message.
+                $this->dropped++;
+                $this->report(new CleqException('entry without a message dropped', null, 1));
+                return;
+            }
             $json = $this->serialize($level, $message, $context, $time);
             $bytes = strlen($json);
             if ($bytes + self::ENVELOPE_SLACK > $this->maxBatchBytes) {

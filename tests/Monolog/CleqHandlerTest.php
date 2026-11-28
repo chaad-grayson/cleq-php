@@ -65,4 +65,23 @@ final class CleqHandlerTest extends TestCase
         $log->close();
         $this->assertSame(1, $h->client()->dropped());
     }
+
+    public function testEmptyMessageFallsBackToExceptionMessage(): void
+    {
+        $t = new FakeTransport();
+        $log = new Logger('app', [new CleqHandler($this->client($t))]);
+        $log->error('', ['exception' => new \LogicException('boom')]);
+        $log->close();
+        $this->assertSame('boom', $t->body()['entries'][0]['message']);
+    }
+
+    public function testEmptyMessageWithoutExceptionIsCounted(): void
+    {
+        $t = new FakeTransport();
+        $h = new CleqHandler($this->client($t));
+        (new Logger('app', [$h]))->error('');
+        $h->close();
+        $this->assertCount(0, $t->calls);
+        $this->assertSame(1, $h->client()->dropped());
+    }
 }

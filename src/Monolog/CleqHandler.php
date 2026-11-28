@@ -33,7 +33,12 @@ final class CleqHandler extends AbstractProcessingHandler
             if ($record->extra !== []) {
                 $context['extra'] = self::normalize($record->extra);
             }
-            $this->client->log($record->level->getName(), $record->message, $context, $record->datetime);
+            $message = $record->message;
+            $ex = $record->context['exception'] ?? null;
+            if ($message === '' && $ex instanceof \Throwable) {
+                $message = $ex->getMessage();
+            }
+            $this->client->log($record->level->getName(), $message, $context, $record->datetime);
         } catch (\Throwable) {
             // Logging must never break the app.
         }
