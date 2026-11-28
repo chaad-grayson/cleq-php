@@ -84,7 +84,7 @@ CLEQ_INGEST_KEY=...
 CLEQ_DATASET=api
 ```
 
-Add the channel in `config/logging.php`:
+Add the channel in `config/logging.php`. Pass the values through `options` with `env()`, not by leaving them to `getenv()`:
 
 ```php
 'channels' => [
@@ -92,17 +92,26 @@ Add the channel in `config/logging.php`:
         'driver' => 'custom',
         'via' => \Cleq\Laravel\CreateCleqLogger::class,
         'level' => 'debug',
-        // 'options' => ['dataset' => 'api', 'project' => 'shop'],
+        'options' => [
+            'url' => env('CLEQ_INGEST_URL'),
+            'key' => env('CLEQ_INGEST_KEY'),
+            'dataset' => env('CLEQ_DATASET'),
+            'project' => env('CLEQ_PROJECT'),
+        ],
     ],
 ],
 ```
 
-To keep your existing log file and add CLEQ, use the stack channel and set `LOG_STACK`:
+After `php artisan config:cache`, Laravel no longer loads `.env`, so the SDK cannot see the variables through `getenv()`. Values read with `env()` inside the config file are cached with it and keep working.
+
+To keep your existing log file and add CLEQ, use the stack channel. On Laravel 11 and later, set `LOG_STACK`:
 
 ```
 LOG_CHANNEL=stack
 LOG_STACK=single,cleq
 ```
+
+On Laravel 10, list `cleq` in the `stack` channel's `channels` array in `config/logging.php` instead: `'channels' => ['single', 'cleq']`.
 
 The provider binds one shared client per process and flushes it when Laravel terminates. Client options for the provider come from `logging.channels.cleq.options`.
 
