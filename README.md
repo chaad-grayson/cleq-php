@@ -4,7 +4,15 @@ PHP client for the CLEQ ingest gateway (`cleq-ingest`), with a Monolog handler a
 
 ## Install
 
-Internal today, with a Composer `path` repository (in your app's `composer.json`):
+```sh
+composer require cleq/cleq-php
+```
+
+In Laravel the service provider is auto-discovered.
+
+### Unreleased builds
+
+From a CLEQ checkout, for changes not yet on Packagist, with a Composer `path` repository (in your app's `composer.json`):
 
 ```json
 {
@@ -26,8 +34,6 @@ From the zip: `make sdk-pack` in the CLEQ repo writes `dist/cleq-php-0.1.0.zip`.
 }
 ```
 
-In Laravel the service provider is auto-discovered.
-
 ### Publishing
 
 Maintainers only. Development stays in the CLEQ monorepo; `cleq-php` is a read-only mirror, needed because Packagist reads only a root `composer.json`. Keep `version` here equal to the tag (the internal zip install needs it).
@@ -37,7 +43,7 @@ make sdk-split   # split/php = sdk/php as a repository root
 git push git@github.com:chaad-grayson/cleq-php.git split/php:main split/php:refs/tags/v0.1.0
 ```
 
-Packagist picks up the tag through the GitHub webhook. Then: `composer require cleq/cleq-php`.
+Packagist picks up the tag through the GitHub webhook.
 
 ## Configuration
 
