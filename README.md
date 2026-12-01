@@ -28,9 +28,16 @@ From the zip: `make sdk-pack` in the CLEQ repo writes `dist/cleq-php-0.1.0.zip`.
 
 In Laravel the service provider is auto-discovered.
 
-### Public release (later)
+### Publishing
 
-`git subtree split --prefix=sdk/php` into a read-only `cleq-php` repository and publish from there. Packagist and Composer `vcs` repositories need a root `composer.json`, which is why the split is needed.
+Maintainers only. Development stays in the CLEQ monorepo; `cleq-php` is a read-only mirror, needed because Packagist reads only a root `composer.json`. Keep `version` here equal to the tag (the internal zip install needs it).
+
+```sh
+make sdk-split   # split/php = sdk/php as a repository root
+git push git@github.com:chaad-grayson/cleq-php.git split/php:main split/php:refs/tags/v0.1.0
+```
+
+Packagist picks up the tag through the GitHub webhook. Then: `composer require cleq/cleq-php`.
 
 ## Configuration
 

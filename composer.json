@@ -3,7 +3,8 @@
     "description": "PHP client for the CLEQ ingest gateway, with a Monolog handler and Laravel integration.",
     "version": "0.1.0",
     "type": "library",
-    "license": "proprietary",
+    "license": "MIT",
+    "homepage": "https://github.com/chaad-grayson/cleq-php",
     "require": {
         "php": ">=8.1",
         "ext-curl": "*",
